@@ -91,6 +91,8 @@ grep -q 'ok.txt を足す' "$tmp/prompt.md" && grep -q 'テストは先に書く
   ok '頼み方に受け入れ条件、conventions.md、観点が入る' || ng '頼み方に受け入れ条件、conventions.md、観点が入る'
 grep -q '段 build からやり直す' "$tmp/err" && ok '要修正では on-fix の段に戻す' || ng '要修正では on-fix の段に戻す'
 expect 'レビューの段: 要修正が上限に達したら相談（2回目）' 3 "$scripts/step.sh" review "$tmp/criteria.md"
+grep -q 'Previous rounds of this review' "$tmp/prompt.md" && grep -q '### Round 1 at' "$tmp/prompt.md" && grep -q '^- \[should\] テストがない' "$tmp/prompt.md" &&
+  ok '2回目の頼み方に、前の回の指摘を渡す' || ng '2回目の頼み方に、前の回の指摘を渡す'
 
 expect '通っていない検査の段があれば PR にしない' 2 "$scripts/open-pr.sh" '題' "$tmp/criteria.md"
 grep -q 'review' "$tmp/err" && ok '通っていない段の名前を出す' || ng '通っていない段の名前を出す'
@@ -100,6 +102,9 @@ echo fix >>ok.txt
 git add . && git commit -qm fix
 expect '直した SHA ではコマンドの段を通し直す' 0 "$scripts/step.sh" check "$tmp/criteria.md"
 expect 'レビューの段: want だけなら通過' 0 "$scripts/step.sh" review "$tmp/criteria.md"
+grep -q "git diff $(git rev-parse HEAD~1) $(git rev-parse HEAD)" "$tmp/prompt.md" &&
+  ok '前の回からの差分を示す' || ng '前の回からの差分を示す'
+grep -q '### Round 2 at' "$tmp/prompt.md" && ok '回を重ねて残す' || ng '回を重ねて残す'
 expect 'paths に触れていない段は通過として記録する' 0 "$scripts/step.sh" db "$tmp/criteria.md"
 grep -q 'paths に触れていない' "$tmp/err" && ok '触れていないことを知らせる' || ng '触れていないことを知らせる'
 

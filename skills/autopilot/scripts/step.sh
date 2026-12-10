@@ -62,6 +62,8 @@ clean || die 'コミットしていない変更がある。コミットしてか
 # 同じ定義でも、渡したファイルの中身が変われば（findings は受け入れ条件を読むので）走らせ直す
 inputs=$({ printf '%s\n' "$hash"; cat "${files[@]}"; } | shasum -a 256 | cut -c1-16)
 record_of() { printf '%s/steps/%s/%s.json\n' "$(state_dir)" "$1" "$name"; }
+# レビューの段の回ごとの指摘。ブランチと段ごとに1行1回で残す（立て直しでも消さない。前の回を次の回に渡すため）
+history_of() { printf '%s/reviews/%s/%s.jsonl\n' "$(state_dir)" "$(slug "$branch")" "$name"; }
 passed_same() {
   step_passed "$1" "$name" "$hash" && jq -e --arg i "$inputs" '.inputs == $i' "$(record_of "$1")" >/dev/null
 }
@@ -126,10 +128,32 @@ findings_prompt() {
     printf '\n## Changed files this step focuses on (read them whole, not only the diff)\n'
     sed 's/^/- /' <<<"$focus"
   fi
+  previous_rounds "$sha"
+}
+
+# 前の回の指摘を渡し、2回目からは「前の指摘が直ったか」と「前の回からの差分」に絞らせる。
+# 回ごとに新しい観点を探して終わらない、を防ぐ（前の回で言わなかったことは、must のほかは want にさせる）
+previous_rounds() {
+  local sha=$1 hist last
+  hist=$(history_of)
+  [ -s "$hist" ] || return 0
+  last=$(tail -n 1 "$hist" | jq -r .sha)
+  printf '\n## Previous rounds of this review on this branch\n'
+  printf '%s\n' \
+    'This is not the first round. The author changed the code after the rounds below. In this round:' \
+    '1. For every must and should finding of the latest round, check whether it is fixed at HEAD, or answered by a recorded decision. Report each one that is not, at the same level, saying it is still open.' \
+    '2. Review the changes since the latest round for new problems, at any level. Fixes add code; judge that code as carefully as the first round.' \
+    '3. Outside those changes, report a new finding as must only if it meets the must definition. Anything else you would raise now that no earlier round raised goes as want: earlier rounds already reviewed that code, and new angles on it do not block this change.'
+  if git merge-base --is-ancestor "$last" "$sha" 2>/dev/null; then
+    printf 'The changes since the latest round are `git diff %s %s` (merges from the base branch in that range are not the author'"'"'s changes).\n' "$last" "$sha"
+  else
+    printf 'The latest round reviewed %s, which is not an ancestor of HEAD (history was rewritten), so treat the whole change as changed since the latest round, but still apply point 3 to code an earlier round already saw.\n' "$last"
+  fi
+  jq -r '"\n### Round \(.round) at \(.sha)\n" + (if (.findings | length) == 0 then "(no findings)" else ([.findings[] | "- [\(.level)] " + (if .file then .file + ": " else "" end) + .issue] | join("\n")) end)' "$hist"
 }
 
 run_step() {
-  local sha mb rc log tmp snapshot reviewer=()
+  local sha mb rc log tmp snapshot hist reviewer=()
   sha=$(git rev-parse HEAD)
   mb=$(git merge-base "origin/$base" "$sha")
   if [ "$kind" = run ]; then
@@ -181,6 +205,10 @@ run_step() {
   jq -r '.findings | sort_by({"must": 0, "should": 1, "want": 2, "nit": 3}[.level]) | .[]
     | (if (.level | IN("must", "should")) then "- " else "  " end) + "[" + .level + "] "
       + (if .file then .file + ": " else "" end) + .issue' "$tmp/result.json" >&2
+  hist=$(history_of)
+  mkdir -p "$(dirname "$hist")"
+  jq -c --arg sha "$sha" --argjson round "$(($(wc -l <"$hist" 2>/dev/null || echo 0) + 1))" \
+    '{round: $round, sha: $sha, findings: .findings}' "$tmp/result.json" >>"$hist"
   jq -e 'any(.findings[]; .level | IN("must", "should"))' "$tmp/result.json" >/dev/null && exit 1
   [ "$(git rev-parse HEAD)" = "$sha" ] || die 'レビューの間に HEAD が変わった。走らせ直す'
   clean || die 'レビューの間に作業ツリーが変わった。コミットして走らせ直す'
