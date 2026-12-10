@@ -1,2 +1,5 @@
 node_modules/
 .DS_Store
+# プロジェクトごとの知識は手元にだけ置き、このリポジトリには入れない
+skills/autopilot/projects/*
+!skills/autopilot/projects/.gitkeep

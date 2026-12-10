@@ -89,7 +89,7 @@ skills/autopilot/
     test/                          スクリプトのテスト（test/run.sh）
   reviewers/
     codex.sh claude.sh             レビューの段の同梱のレビュー役
-  projects/<owner>-<repo>/         プロジェクトごとの知識
+  projects/<owner>-<repo>/         プロジェクトごとの知識（手元にだけ置く。Git に入れない）
     worker.yml  config.json  instructions.md  tracker.md  conventions.md
 skills/autopilot-plan/SKILL.md     計画とグラフだけを行う
 agents/autopilot-worker.md          作業員の定義
@@ -110,7 +110,7 @@ agents/autopilot-worker.md          作業員の定義
 | `conventions.md` | 作業員とレビューの段 | よく指摘されること。打ち直しのたびに育てる |
 | そのほか | 段が名指したもの | レビューの段の観点（`focus-file`）など |
 
-書き足したら、このリポジトリでコミットする（push は頼まれたときだけ）。
+知識はプロジェクトに依存するので、手元にだけ置き、このリポジトリには入れない（`.gitignore` で外している）。このリポジトリに入れるのは、どのプロジェクトにも依存しない仕組みだけにする。
 
 ## カスタマイズ
 

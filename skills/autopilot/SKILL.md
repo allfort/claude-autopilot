@@ -79,7 +79,7 @@ disable-model-invocation: true
 キューがもうある PBI で打たれたとき。
 
 1. `q next` を呼ぶ。`changed` の点ごとに、置き場の状態を直す（`done` は「完了」、`consult` は相談として人に渡す）。
-2. `done` になった点の PR に付いた、人のレビューの指摘を読む（`gh pr view <PR> --comments` と `gh api repos/<owner>/<repo>/pulls/<PR>/comments`）。ほかの PR でも当てはまる指摘を抜き出し、`conventions.md` に足す案を見せる。その PR だけの話は捨てる。確かめてもらってから書き、このスキルのリポジトリでコミットする（`git -C ~/.claude/skills/autopilot commit`。push は頼まれたときだけ）。答えを待つ間も、3 は止めずに回す。
+2. `done` になった点の PR に付いた、人のレビューの指摘を読む（`gh pr view <PR> --comments` と `gh api repos/<owner>/<repo>/pulls/<PR>/comments`）。ほかの PR でも当てはまる指摘を抜き出し、`conventions.md` に足す案を見せる。その PR だけの話は捨てる。確かめてもらってから書く（知識は手元にだけ置き、スキルのリポジトリにはコミットしない）。答えを待つ間も、3 は止めずに回す。
 3. 3（回す）から続ける。
 
 ## してはいけないこと
