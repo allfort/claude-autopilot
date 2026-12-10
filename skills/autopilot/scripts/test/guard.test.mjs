@@ -13,7 +13,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const run = (script, args, input, env = {}) =>
   spawnSync('node', [path.join(here, '..', script), ...args], { input: JSON.stringify(input), encoding: 'utf8', env: { ...process.env, TMPDIR: '/nonexistent-tmp', ...env } });
 
-test('Bash: 関所を通さない push、gh、hook の飛ばし、ブランチの作り替え、キューを断る', () => {
+test('Bash: open-pr.sh を通さない push、gh、hook の飛ばし、ブランチの作り替え、キューを断る', () => {
   for (const c of [
     'git push origin x',
     'git -C /tmp/x push',
@@ -49,10 +49,10 @@ test('Bash: 設定の deny で足し、allow で前置きが合う区切りだ�
   assert.ok(bash('gh issue viewer', s), '前置きは語の切れ目まで合わせる');
 });
 
-test('Bash: 関所をバックグラウンドで走らせない', () => {
-  assert.ok(backgroundVerdict({ command: '~/.claude/skills/autopilot/scripts/gate.sh review c.md', run_in_background: true }));
+test('Bash: step.sh と open-pr.sh をバックグラウンドで走らせない', () => {
+  assert.ok(backgroundVerdict({ command: '~/.claude/skills/autopilot/scripts/step.sh review c.md', run_in_background: true }));
   assert.ok(backgroundVerdict({ command: 'bash ~/.claude/skills/autopilot/scripts/open-pr.sh t b.md', run_in_background: true }));
-  assert.equal(backgroundVerdict({ command: '~/.claude/skills/autopilot/scripts/gate.sh review c.md' }), null);
+  assert.equal(backgroundVerdict({ command: '~/.claude/skills/autopilot/scripts/step.sh review c.md' }), null);
   assert.equal(backgroundVerdict({ command: 'npm test', run_in_background: true }), null);
 });
 

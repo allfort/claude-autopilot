@@ -152,7 +152,7 @@ test('コマンド: 立てる、PR でレビュー待ち、マージで依存を
     assert.deepEqual(r.out.start.map((s) => s.id), ['22']);
     assert.equal(sh('git branch --list autopilot/12/21', repo), '');
 
-    // 相談の点を立て直す。関所の回数は数え直す
+    // 相談の点を立て直す。検査の段の回数は数え直す
     const rounds = path.join(repo, '.git/autopilot/rounds/autopilot_12_23');
     fs.mkdirSync(rounds, { recursive: true });
     fs.writeFileSync(path.join(rounds, 'review'), '3');

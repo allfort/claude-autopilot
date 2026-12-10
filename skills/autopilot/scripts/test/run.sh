@@ -3,4 +3,4 @@
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 node --test "$here"/*.test.mjs
-bash "$here/gate.test.sh"
+bash "$here/step.test.sh"

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// PBI のキュー。点は SBI 1つで、{ id, url, deps, files, status } だけを持つ。実装、関所、レビューの中身は知らない。
+// PBI のキュー。点は SBI 1つで、{ id, url, deps, files, status } だけを持つ。実装、検査、レビューの中身は知らない。
 // 状態:
 //   pending    依存が main に入るのを待つか、上限の空きを待つ
 //   running    作業員が作っている
@@ -374,7 +374,7 @@ function settle(p, id, cfg) {
     if (left) out.left = left;
     if (n.status === 'done' && !left) git(['branch', '-D', br], { allowFail: true });
   } else {
-    out.reason = !hasBranch ? `ブランチ ${br} がない` : pr ? `PR ${pr.url} は ${pr.state}` : 'PR がない（関所を通りきれなかった）';
+    out.reason = !hasBranch ? `ブランチ ${br} がない` : pr ? `PR ${pr.url} は ${pr.state}` : 'PR がない（検査の段を通りきれなかった）';
     out.worktree = p.worktree(id);
   }
   save(p, queue);
@@ -397,7 +397,7 @@ function retry(p, id, cfg) {
       git(['worktree', 'add', '--quiet', '-b', br, wt, `origin/${cfg.base}`]);
     }
   }
-  // 人の答えを受けて直し直すので、関所の要修正の回数を数え直す（lib.sh の slug と同じ名前）
+  // 人の答えを受けて直し直すので、検査の段の要修正の回数を数え直す（lib.sh の slug と同じ名前）
   const slug = br.replace(/\//g, '_').replace(/[^A-Za-z0-9._-]/g, '-');
   fs.rmSync(path.join(p.common, 'autopilot', 'rounds', slug), { recursive: true, force: true });
   n.status = 'running';

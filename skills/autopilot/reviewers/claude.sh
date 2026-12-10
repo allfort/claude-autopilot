@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 指摘の関所の同梱のレビュー役（@claude）。gate.sh が呼ぶ。Claude Code を、読む道具と git の読むコマンドだけで、頭から走らせる。
+# レビューの段（autopilot/review）の同梱のレビュー役（reviewer: claude）。step.sh が呼ぶ。Claude Code を、読む道具と git の読むコマンドだけで、頭から走らせる。
 # 入力（環境変数）: AUTOPILOT_PROMPT（頼み方のファイル）、AUTOPILOT_SNAPSHOT（HEAD を切り出した読むだけの checkout）
 # 出力: 標準出力に {"findings":[{"level","issue"}]}。失敗したら 0 以外で終わる。
 # 環境変数: AUTOPILOT_CLAUDE_MODEL（使うモデル。省くと Claude Code の既定）

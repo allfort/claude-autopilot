@@ -1,23 +1,23 @@
 #!/usr/bin/env bash
-# 関所を1つ回し、通ったら HEAD の SHA に通過を記録する。作業員は、設定の gates を並んだ順に、これで1つずつ通す。
-# 関所は2種類（設定の kind）:
-#   pass      worktree で run を bash -c で走らせる。終了コード 0 で通過。
-#   findings  レビュー役（run。@codex と @claude は同梱の reviewers/）に、頼み方と、HEAD を切り出した読むだけの checkout を渡す。
-#             レビュー役は標準出力に {"findings":[{"level":"must|should|want|nit","issue":"…"}]} を返す。
-#             must か should が1つでもあれば要修正。want と nit は出力にだけ残す。
-# 設定の paths があれば、差分がそれに触れたときだけ走らせる（触れなければ通過として記録する）。
+# worker.yml の検査の段を1つ走らせ、通ったら HEAD の SHA に通過を記録する。作業員は、検査の段（run と uses: autopilot/review）を、これで走らせる。
+# 段は2種類:
+#   run                worktree で run を bash -c で走らせる。終了コード 0 で通過。
+#   autopilot/review   レビュー役（with.reviewer の codex か claude、または with.run のコマンド）に、頼み方と、HEAD を切り出した読むだけの
+#                      checkout を渡す。レビュー役は標準出力に {"findings":[{"level":"must|should|want|nit","issue":"…"}]} を返す。
+#                      must か should が1つでもあれば要修正。want と nit は出力にだけ残す。
+# 段の paths があれば、差分がそれに触れたときだけ走らせる（触れなければ通過として記録する）。
 # 走らせる前に、origin/<base> が進んでいれば取り込む（ぶつかったら取り込みをやめて止める）。
 # 同じ SHA、同じ定義、同じ受け入れ条件と根拠で通っていれば、走らせ直さない。
-# 関所は切り離して走らせ、記録（<.git>/autopilot/jobs/）に結果を書かせる。1回の呼び出しは AUTOPILOT_GATE_BUDGET 秒
-# （既定 480）で切り上げ、作業員がフォアグラウンドで待てる長さに収める。切り上げても関所は止めず、同じ形で走らせ直すと続きから待つ。
-# 要修正の回数をブランチと関所ごとに数え、設定の max_rounds に達したら、相談に回すよう止める。
+# 段は切り離して走らせ、記録（<.git>/autopilot/jobs/）に結果を書かせる。1回の呼び出しは AUTOPILOT_STEP_BUDGET 秒
+# （既定 480）で切り上げ、作業員がフォアグラウンドで待てる長さに収める。切り上げても段は止めず、同じ形で走らせ直すと続きから待つ。
+# 要修正の回数をブランチと段ごとに数え、段の max-rounds（既定は設定の max_rounds）に達したら、相談に回すよう止める。
 #
-# 使い方: gate.sh <関所の名前> <受け入れ条件のファイル> [<判断の記録などの根拠のファイル>...]
+# 使い方: step.sh <段の id> <受け入れ条件のファイル> [<判断の記録などの根拠のファイル>...]
 # 結果:
 #   0  通過。標準出力に SHA を出す
-#   1  要修正。指摘（「- 」で始まる行を直す）か、落ちた出力の末尾を標準エラーに出す
-#   2  止まった（設定が正しくない、コミットしていない変更がある、ぶつかった、レビュー役が異常終了した、時間切れなど）
-#   3  要修正が max_rounds 回続いた。PR を出さず、相談として報告する
+#   1  要修正。指摘（「- 」で始まる行を直す）か、落ちた出力の末尾と、戻る段（on-fix）を標準エラーに出す
+#   2  止まった（worker.yml が正しくない、検査の段でない、コミットしていない変更がある、ぶつかった、レビュー役が異常終了した、時間切れなど）
+#   3  要修正が max-rounds 回続いた。PR を出さず、相談として報告する
 #   4  まだ終わらない。同じ形で走らせ直すと、続きから待つ
 set -euo pipefail
 # shellcheck source=lib.sh
@@ -29,7 +29,7 @@ if [ "${1:-}" = --run ]; then
   shift
 fi
 name=${1:-}
-[ -n "$name" ] || die '関所の名前を渡す'
+[ -n "$name" ] || die '段の id を渡す'
 shift
 [ $# -ge 1 ] || die '受け入れ条件のファイルを渡す'
 files=()
@@ -42,12 +42,18 @@ cd "$(git rev-parse --show-toplevel)"
 cfg=$(project config) || exit 2
 base=$(jq -r .base <<<"$cfg")
 pdir=$(jq -r .dir <<<"$cfg")
-gate=$(project gate "$name") || exit 2
-kind=$(jq -r .kind <<<"$gate")
-run=$(jq -r .run <<<"$gate")
-hash=$(jq -r .hash <<<"$gate")
-max_rounds=$(jq -r .max_rounds <<<"$gate")
-timeout=$(jq -r .timeout <<<"$gate")
+step=$(project step "$name") || exit 2
+kind=$(jq -r .kind <<<"$step")
+case $kind in
+  run | autopilot/review) ;;
+  *) die "$name は検査の段ではない（${kind}）。検査の段は run か uses: autopilot/review" ;;
+esac
+run=$(jq -r '.run // empty' <<<"$step")
+reviewer_name=$(jq -r '.reviewer // empty' <<<"$step")
+on_fix=$(jq -r .on_fix <<<"$step")
+hash=$(jq -r .hash <<<"$step")
+max_rounds=$(jq -r .max_rounds <<<"$step")
+timeout=$(jq -r .timeout <<<"$step")
 
 branch=$(git symbolic-ref --quiet --short HEAD) || die 'ブランチにいない'
 [ "$branch" != "$base" ] || die "$base では走らせない。作業のブランチで走らせる"
@@ -55,9 +61,9 @@ clean || die 'コミットしていない変更がある。コミットしてか
 
 # 同じ定義でも、渡したファイルの中身が変われば（findings は受け入れ条件を読むので）走らせ直す
 inputs=$({ printf '%s\n' "$hash"; cat "${files[@]}"; } | shasum -a 256 | cut -c1-16)
-record_of() { printf '%s/gates/%s/%s.json\n' "$(state_dir)" "$1" "$name"; }
+record_of() { printf '%s/steps/%s/%s.json\n' "$(state_dir)" "$1" "$name"; }
 passed_same() {
-  gate_passed "$1" "$name" "$hash" && jq -e --arg i "$inputs" '.inputs == $i' "$(record_of "$1")" >/dev/null
+  step_passed "$1" "$name" "$hash" && jq -e --arg i "$inputs" '.inputs == $i' "$(record_of "$1")" >/dev/null
 }
 write_record() {
   local sha=$1 skipped=$2 file
@@ -65,7 +71,7 @@ write_record() {
   mkdir -p "$(dirname "$file")"
   jq -n --arg sha "$sha" --arg name "$name" --arg hash "$hash" --arg inputs "$inputs" --argjson skipped "$skipped" \
     --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-    '{sha: $sha, gate: $name, hash: $hash, inputs: $inputs, verdict: "pass", skipped: $skipped, passed_at: $at}' >"$file.tmp"
+    '{sha: $sha, step: $name, hash: $hash, inputs: $inputs, verdict: "pass", skipped: $skipped, passed_at: $at}' >"$file.tmp"
   mv "$file.tmp" "$file"
 }
 
@@ -104,33 +110,36 @@ findings_prompt() {
     printf '\n## Project %s (%s)\n' "${f%.md}" "$f"
     cat "$pdir/$f"
   done
-  if [ "$(jq -r '.prompt // empty' <<<"$gate")" != '' ]; then
-    printf '\n## Additional review focus for this gate\n'
-    cat "$pdir/$(jq -r .prompt <<<"$gate")" || echo '(missing)'
+  if [ -n "$(jq -r '.focus // empty' <<<"$step")" ] || [ -n "$(jq -r '.focus_file // empty' <<<"$step")" ]; then
+    printf '\n## Additional review focus for this step\n'
+    jq -r '.focus // empty' <<<"$step"
+    if [ -n "$(jq -r '.focus_file // empty' <<<"$step")" ]; then
+      cat "$pdir/$(jq -r .focus_file <<<"$step")" || echo '(missing)'
+    fi
   fi
   while IFS= read -r f; do
     [ -n "$f" ] || continue
     printf '\n## Repository rules (%s)\n' "$f"
     blob "$sha" "$f" || echo '(missing or not a regular file)'
-  done < <(jq -r '.rules // [] | .[]' <<<"$gate")
+  done < <(jq -r '.rules // [] | .[]' <<<"$step")
   if [ -n "${focus:-}" ]; then
-    printf '\n## Changed files this gate focuses on (read them whole, not only the diff)\n'
+    printf '\n## Changed files this step focuses on (read them whole, not only the diff)\n'
     sed 's/^/- /' <<<"$focus"
   fi
 }
 
-run_gate() {
+run_step() {
   local sha mb rc log tmp snapshot reviewer=()
   sha=$(git rev-parse HEAD)
   mb=$(git merge-base "origin/$base" "$sha")
-  if [ "$kind" = pass ]; then
+  if [ "$kind" = run ]; then
     log=$(mktemp)
     rc=0
     run_with_timeout "$timeout" bash -c "$run" >"$log" 2>&1 || rc=$?
-    [ "$(git rev-parse HEAD)" = "$sha" ] || die '関所の間に HEAD が変わった'
+    [ "$(git rev-parse HEAD)" = "$sha" ] || die '段の間に HEAD が変わった'
     if [ "$rc" = 0 ]; then
       rm -f "$log"
-      clean || die '関所で作業ツリーが変わった（生成し直したファイルなど）。中身を確かめてコミットし、走らせ直す'
+      clean || die '段で作業ツリーが変わった（生成し直したファイルなど）。中身を確かめてコミットし、走らせ直す'
       write_record "$sha" false
       exit 0
     fi
@@ -147,13 +156,12 @@ run_gate() {
   trap "git worktree remove --force '$snapshot' >/dev/null 2>&1 || true; rm -rf '$tmp'" EXIT
   git worktree add --quiet --detach "$snapshot" "$sha" >&2
   findings_prompt "$sha" "$mb" >"$tmp/prompt.md"
-  case $run in
-    @codex) reviewer=("$skill_dir/reviewers/codex.sh") ;;
-    @claude) reviewer=("$skill_dir/reviewers/claude.sh") ;;
-    @*) die "同梱のレビュー役がない: $run（@codex か @claude）" ;;
-    *) reviewer=(bash -c "$run") ;;
-  esac
-  say "$name: $run が $sha をレビューしている（base ${mb}、最長 ${timeout} 秒）"
+  if [ -n "$reviewer_name" ]; then
+    reviewer=("$skill_dir/reviewers/$reviewer_name.sh")
+  else
+    reviewer=(bash -c "$run")
+  fi
+  say "$name: ${reviewer_name:-$run} が $sha をレビューしている（base ${mb}、最長 ${timeout} 秒）"
   rc=0
   AUTOPILOT_PROMPT="$tmp/prompt.md" AUTOPILOT_SNAPSHOT="$snapshot" AUTOPILOT_BASE_SHA="$mb" AUTOPILOT_HEAD_SHA="$sha" \
     run_with_timeout "$timeout" "${reviewer[@]}" >"$tmp/result.json" 2>"$tmp/reviewer.log" || rc=$?
@@ -182,7 +190,7 @@ run_gate() {
 
 if [ "$mode" = run ]; then
   focus=${AUTOPILOT_FOCUS:-}
-  run_gate
+  run_step
 fi
 
 # --- 待つ（作業員が呼ぶ） ---
@@ -201,9 +209,9 @@ fi
 [ "$(git rev-list --count "origin/$base..HEAD")" -gt 0 ] || die "origin/$base からの差分がない"
 
 focus=
-if [ "$(jq '.paths // [] | length' <<<"$gate")" -gt 0 ]; then
+if [ "$(jq '.paths // [] | length' <<<"$step")" -gt 0 ]; then
   specs=()
-  while IFS= read -r p; do specs+=(":(glob)$p"); done < <(jq -r '.paths[]' <<<"$gate")
+  while IFS= read -r p; do specs+=(":(glob)$p"); done < <(jq -r '.paths[]' <<<"$step")
   focus=$(git diff --name-only "$(git merge-base "origin/$base" "$sha")" "$sha" -- "${specs[@]}")
   if [ -z "$focus" ]; then
     write_record "$sha" true
@@ -213,7 +221,7 @@ if [ "$(jq '.paths // [] | length' <<<"$gate")" -gt 0 ]; then
   fi
 fi
 
-budget=${AUTOPILOT_GATE_BUDGET:-480}
+budget=${AUTOPILOT_STEP_BUDGET:-480}
 deadline=$((SECONDS + budget))
 job="$(state_dir)/jobs/${sha}-${name}-${inputs}"
 if [ -f "$job/rc" ]; then
@@ -223,7 +231,7 @@ elif [ -f "$job/pid" ] && kill -0 "$(cat "$job/pid")" 2>/dev/null; then
 else
   rm -rf "$job"
   mkdir -p "$job"
-  # 親から切り離し（fork して親は抜け、新しいセッションを作る）、この呼び出しが切り上げても、止められても、関所は最後まで走る
+  # 親から切り離し（fork して親は抜け、新しいセッションを作る）、この呼び出しが切り上げても、止められても、段は最後まで走る
   AUTOPILOT_FOCUS="$focus" perl -MPOSIX -e 'fork and exit; POSIX::setsid(); exec @ARGV or die "exec: $!"' \
     bash -c 'echo $$ >"$0/pid"; "$@" >"$0/out" 2>"$0/err"; echo $? >"$0/rc.tmp"; mv "$0/rc.tmp" "$0/rc"' \
     "$job" "$0" --run "$name" "${files[@]}" </dev/null >/dev/null 2>&1
@@ -247,7 +255,7 @@ case $rc in
     echo "$n" >"$rounds"
     [ "$n" -lt "$max_rounds" ] ||
       die_code=3 die "$name: 要修正が ${n} 回続いた（上限 ${max_rounds}）: ${sha}。PR を出さず、指摘と見立てを相談として報告する"
-    die_code=1 die "$name: 要修正（${n}／${max_rounds} 回目）: ${sha}。「- 」の指摘をすべて直してコミットし、はじめの関所から通し直す"
+    die_code=1 die "$name: 要修正（${n}／${max_rounds} 回目）: ${sha}。「- 」の指摘をすべて直してコミットし、段 ${on_fix} からやり直す"
     ;;
   *) die "$name: 止まった（終了コード ${rc}）" ;;
 esac

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// 作業員の PreToolUse の hook（Bash）。push と PR は関所（open-pr.sh）だけが行い、コミットの前の hook は飛ばさせない。
-// 関所のスクリプトの中の git push と gh は、このコマンドの文字列に現れないので止めない。
+// 作業員の PreToolUse の hook（Bash）。push と PR は open-pr.sh だけが行い、コミットの前の hook は飛ばさせない。
+// step.sh と open-pr.sh の中の git push と gh は、このコマンドの文字列に現れないので止めない。
 // プロジェクトの設定の deny（{ pattern, reason }）で断るものを足し、allow（コマンドの前置き）で前置きが合う区切りを断らない。
 // 使い方（作業員の定義の hooks から）: node guard-bash.mjs。標準入力に hook の JSON が来る。
 // 止めるときは終了コード 2 と理由（stderr）を返す。Claude Code は、その理由を作業員に見せて続ける。
@@ -52,12 +52,12 @@ export function split(cmd) {
   return parts.map((p) => p.trim().replace(/^(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)+/, '')).filter(Boolean);
 }
 
-// 関所はフォアグラウンドで走らせ、結果をその場で読む（どれも1回の呼び出しが10分以内に終わる）
-const GATE = /autopilot\/scripts\/(?:gate|open-pr)\.sh\b/;
+// step.sh と open-pr.sh はフォアグラウンドで走らせ、結果をその場で読む（どれも1回の呼び出しが10分以内に終わる）
+const GATE = /autopilot\/scripts\/(?:step|open-pr)\.sh\b/;
 export function backgroundVerdict(input) {
   if (!input?.run_in_background) return null;
   return GATE.test(String(input.command ?? ''))
-    ? '関所（gate.sh、open-pr.sh）はフォアグラウンドで走らせる（run_in_background を使わず、timeout を 600000 にする）'
+    ? '検査の段と PR（step.sh、open-pr.sh）はフォアグラウンドで走らせる（run_in_background を使わず、timeout を 600000 にする）'
     : null;
 }
 

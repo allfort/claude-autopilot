@@ -26,8 +26,8 @@ git clone git@github.com:allfort/claude-autopilot.git ~/Documents/Git/claude-aut
 |---|---|---|
 | 人 | 全体設計の承認、グラフの確認、相談への答え、レビュー、直し、マージ | |
 | まとめ役（`/autopilot` の会話） | 計画、グラフ、作業員を立てる、状態を確かめる、作業員の時間の使い方を是正する、相談を人に渡す | コードを書く、どの点を立てるかを選ぶ |
-| 作業員（サブエージェント `autopilot-worker`） | SBI 1つを、テストから PR まで作る | 関所を通さずに push、PR の作成、外への書き込みをする |
-| スクリプト | 状態（キュー）、関所の通過の記録、PR を出してよいかの判断、作業員の禁止 | 判断 |
+| 作業員（サブエージェント `autopilot-worker`） | SBI 1つを、テストから PR まで作る | open-pr.sh を通さずに push、PR の作成、外への書き込みをする |
+| スクリプト | 状態（キュー）、検査の段の通過の記録、PR を出してよいかの判断、作業員の禁止 | 判断 |
 
 ## 流れ
 
@@ -53,10 +53,10 @@ git clone git@github.com:allfort/claude-autopilot.git ~/Documents/Git/claude-aut
 作業員の流れ:
 
 ```
-読む → テストファースト → 規約に照らす → 関所（config の gates を順に）
-  ├─ 指摘の関所：指摘がなくなるまで「直す → 見せ直す」（上限は max_rounds）
-  └─ 合否の関所：落ちたら直して、はじめの関所から通し直す
-  ├─ 全部の関所が HEAD で通った → open-pr.sh で PR → 報告
+worker.yml の段を上から順に（例：読む → テストファースト → 作る → 規約に照らす → lint → レビュー → テスト → PR）
+  ├─ 指示の段（prompt）：作業員が従う
+  ├─ 検査の段（run、autopilot/review）：step.sh で走らせる。要修正なら直して on-fix の段から（上限は max-rounds）
+  ├─ PR の段（autopilot/open-pr）：前の検査の段が全部 HEAD で通っていれば PR → 報告
   └─ 収束しない、止まった → PR を出さず、相談として報告
 ```
 
@@ -77,18 +77,20 @@ skills/autopilot/
   SKILL.md                         まとめ役の手順
   setup.md                         初めての準備（プロジェクトの知識を作る）
   defaults.json                    既定の設定
+  worker.example.yml               作業員の手順の雛形（初めての準備で書き直す）
   scripts/
-    project.mjs                    プロジェクトの割り出しと、設定の重ね合わせ
+    project.mjs                    プロジェクトの割り出し、設定の重ね合わせ、worker.yml の確かめ
     queue.mjs                      キュー（点、依存、上限、状態）
-    gate.sh                        関所を1つ回し、HEAD の SHA に通過を記録する
-    open-pr.sh                     全部の関所が HEAD で通っていれば push して PR にする
+    step.sh                        検査の段を1つ走らせ、HEAD の SHA に通過を記録する
+    open-pr.sh                     前の検査の段が全部 HEAD で通っていれば push して PR にする
+    vendor/js-yaml.mjs             worker.yml を読む（MIT）
     guard-bash.mjs guard-write.mjs guard-mcp.mjs   作業員の hook
     lib.sh                         スクリプトが共有する関数
     test/                          スクリプトのテスト（test/run.sh）
   reviewers/
-    codex.sh claude.sh             指摘の関所のレビュー役
+    codex.sh claude.sh             レビューの段の同梱のレビュー役
   projects/<owner>-<repo>/         プロジェクトごとの知識
-    config.json  instructions.md  tracker.md  conventions.md
+    worker.yml  config.json  instructions.md  tracker.md  conventions.md
 skills/autopilot-plan/SKILL.md     計画とグラフだけを行う
 agents/autopilot-worker.md          作業員の定義
 ```
@@ -101,60 +103,90 @@ agents/autopilot-worker.md          作業員の定義
 
 | ファイル | 読むもの | 中身 |
 |---|---|---|
-| `config.json` | スクリプト | 関所、作業員の禁止と許可、上限。`defaults.json` に重ねる |
+| `worker.yml` | 作業員とスクリプト | 作業員の手順。段を上から順に行う |
+| `config.json` | スクリプト | 作業員の禁止と許可、上限、既定の値。`defaults.json` に重ねる |
 | `instructions.md` | まとめ役と作業員 | このプロジェクトでの足し引き（読む文書、作り方、全体設計が要る境目、飛ばす段）。共通の手順より優先 |
 | `tracker.md` | まとめ役と作業員 | PBI と SBI の表し方（置き場、親子、状態、本文の見出し） |
-| `conventions.md` | 作業員と指摘の関所 | よく指摘されること。打ち直しのたびに育てる |
+| `conventions.md` | 作業員とレビューの段 | よく指摘されること。打ち直しのたびに育てる |
+| そのほか | 段が名指したもの | レビューの段の観点（`focus-file`）など |
 
 書き足したら、このリポジトリでコミットする（push は頼まれたときだけ）。
 
 ## カスタマイズ
 
-**任せてよいことは自然言語（Markdown）、必ず守らせたいことはスクリプト（`config.json`）** に書く。
+**任せてよいことは自然言語、必ず守らせたいことはスクリプト** に書く。作業員の手順は `worker.yml` に、GitHub Actions の `steps` のように書く。既定の段はなく、段は全部プロジェクトが書く（雛形は `worker.example.yml`）。
+
+### 作業員の手順（worker.yml）
+
+```yaml
+# skills/autopilot/projects/<キー>/worker.yml
+name: 作業員
+steps:
+  - id: read
+    name: 読む
+    prompt: instructions.md と conventions.md を読み、挙げられた規約の文書を読む。
+  - id: proto
+    prompt: 試作を先に直す。
+    if: 画面を変える SBI                 # 当たるかは作業員が判断する
+  - id: build
+    prompt: テストを先に書き、通るように作ってコミットする。
+  - id: lint
+    run: npm run lint
+    paths: [src/**]                      # 差分が触れたときだけ走らせる
+  - id: review
+    uses: autopilot/review
+    with:
+      reviewer: codex                    # codex か claude。ほかは run: にコマンド
+      rules: [docs/rules.md]             # 頼み方に足す、リポジトリの文書
+      focus: 名前の付け方を見る           # 頼み方に足す観点（focus-file で知識のファイルも渡せる）
+    on-fix: build                        # 要修正なら、直してこの段から
+    max-rounds: 3
+  - id: test
+    run: npm test
+    timeout-minutes: 20
+  - id: pr
+    uses: autopilot/open-pr              # ちょうど1つ、いちばん最後に置く
+```
+
+| 段 | 意味 | 守らせ方 |
+|---|---|---|
+| `prompt` | 作業員への指示。`if` で当たる SBI を絞れる | 作業員が従う（任せる） |
+| `run` | コマンド。終了コード 0 で通過 | `step.sh` が走らせ、SHA ごとに記録する（守らせる） |
+| `uses: autopilot/review` | 敵対的レビュー。レビュー役は標準出力に `{"findings":[{"level":"must|should|want|nit","issue":"…"}]}` を返し、must か should があれば要修正 | 同上 |
+| `uses: autopilot/open-pr` | PR を出す | 前の検査の段が全部、いまの HEAD で、いまの定義のまま通っていなければ止める |
+
+検査の段（`run` と `autopilot/review`）に書けるもの:
+
+- `paths`：差分がこの glob に触れたときだけ走らせる（触れなければ通過として記録する）。
+- `on-fix`：要修正のとき、直してどの段から行い直すか（この段か、前の段）。省くと最初の検査の段。
+- `max-rounds`：要修正が何回続いたら相談に回すか（既定は設定の `max_rounds`）。
+- `timeout-minutes`：段1回の持ち時間（既定は設定の `timeout` 秒）。
+
+レビューの段には、受け入れ条件、作業員の判断の記録、`instructions.md`、`conventions.md` が必ず渡る。段の中身（`run`、`paths`、`with` など）を変えると、前の通過の記録は使わない。
+
+### 設定（config.json）
 
 ```jsonc
-// skills/autopilot/projects/<キー>/config.json（defaults.json に重なる。gates は丸ごと置き換わる）
+// skills/autopilot/projects/<キー>/config.json（defaults.json に、項目ごとに重なる）
 {
   "base": "main",                       // 省くと origin の既定のブランチ
   "limit": 4,                           // 作業中とレビュー待ちを合わせた上限
-  "gates": [
-    { "name": "lint",   "kind": "pass",     "run": "npm run lint" },
-    { "name": "test",   "kind": "pass",     "run": "npm test", "timeout": 1200 },
-    { "name": "review", "kind": "findings", "run": "@codex", "max_rounds": 3 },
-    { "name": "db",     "kind": "findings", "run": "@codex",
-      "paths": ["db/migrations/**"], "rules": ["docs/db-rules.md"], "prompt": "db-review.md" }
-  ],
+  "max_rounds": 3,                      // 検査の段の max-rounds の既定
+  "timeout": 1800,                      // 検査の段の持ち時間の既定（秒）
   "deny":  [{ "pattern": "npm run deploy", "reason": "デプロイは人が行う" }],
   "allow": ["gh issue view", "gh pr view"]
 }
 ```
 
-### 関所の約束
-
-関所は並べた順に回し、PR は、並んだ関所が全部いまの HEAD で通ったときだけ出す。
-
-| 種類 | 走らせ方 | 結果 |
-|---|---|---|
-| 合否（`pass`） | worktree で `run` を `bash -c` で走らせる | 終了コード 0 で通過、ほかは要修正（出力の末尾を見せる） |
-| 指摘（`findings`） | `run` に、頼み方のファイルと、HEAD を切り出した読むだけの checkout を渡す。`@codex` と `@claude` は `reviewers/` の同梱のレビュー役 | 標準出力に `{"findings":[{"level":"must|should|want|nit","issue":"…"}]}`。must か should が1つでもあれば要修正 |
-
-- `paths`：差分がこの glob に触れたときだけ走らせる（触れなければ通過として記録する）。
-- `rules`：指摘の関所の頼み方に、そのファイル（リポジトリの中の相対パス）の中身を足す。
-- `prompt`：指摘の関所の頼み方に足す観点。プロジェクトの知識のディレクトリの中の相対パス。
-- `max_rounds`：要修正が何回続いたら相談に回すか（既定は `defaults.json`）。
-- `timeout`：関所1回の持ち時間（秒）。
-
-指摘の関所には、受け入れ条件、作業員の判断の記録、`conventions.md`、`instructions.md` が必ず渡る。
-
 ### 作業員の禁止と許可
 
-hook が、作業員の Bash を1区切りずつ見る。素の `git push`、`gh`、コミットの前の hook を飛ばすこと、ブランチと worktree の作り替え、キューを書くことは、いつも断る。`deny` で断るものを足し、`allow` で前置きが合うコマンドを、`gh` などの禁止から外す。関所のスクリプトはフォアグラウンドで走らせる（バックグラウンドは断る）。
+hook が、作業員の Bash を1区切りずつ見る。素の `git push`、`gh`、コミットの前の hook を飛ばすこと、ブランチと worktree の作り替え、キューを書くことは、いつも断る。`deny` で断るものを足し、`allow` で前置きが合うコマンドを、`gh` などの禁止から外す。`step.sh` と `open-pr.sh` はフォアグラウンドで走らせる（バックグラウンドは断る）。
 
 ## エンジンの決まり（変えられない）
 
 1. 状態は、報告ではなく事実（キュー、PR、main）で決める。
-2. PR は、並んだ関所が全部いまの HEAD で通ったときだけ出す。
-3. 作業員は、関所を通してしか外へ出せない。
+2. PR は、worker.yml の検査の段が全部いまの HEAD で通ったときだけ出す。
+3. 作業員は、`open-pr.sh` を通してしか外へ出せない。
 4. まとめ役はコードを書かず、どの点を立てるかも選ばない。
 5. 指摘を残した PR は出さない。別の PR に回すこともしない。
 

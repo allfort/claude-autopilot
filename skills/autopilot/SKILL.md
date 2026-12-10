@@ -16,7 +16,7 @@ disable-model-invocation: true
 
 - `node $S/project.mjs exists` が通らなければ、初めての準備（[setup.md](setup.md)）を行ってから戻る。
 - `$P/instructions.md`、`$P/tracker.md`、`$P/conventions.md` を読む。`instructions.md` は、このスキルの手順より優先する。PBI と SBI の読み書きは、いつも `tracker.md` の表し方に従う。
-- `node $S/project.mjs config` で設定を読む。`gh auth status` が通ること、関所に `@codex` があれば `codex login status` が通ることを確かめる。通らなければ、どのログインが要るかを伝えて止める。
+- `node $S/project.mjs workflow` で作業員の手順を確かめ、`node $S/project.mjs config` で設定を読む。`gh auth status` が通ること、レビューの段に `reviewer: codex` があれば `codex login status` が通ることを確かめる。通らなければ、どのログインが要るかを伝えて止める。
 - `git fetch origin <base>` で origin を新しくする。
 - PBI のキューがもうあれば（`q status` が通る）、打ち直し（5）へ進む。
 
@@ -54,8 +54,8 @@ disable-model-invocation: true
 時間をかけてよいのは、指摘されない PR に近づく確かめだけ。同じ確かめのくり返しや、外の待ちで止まっていることには時間をかけさせない。
 
 - 作業員を立てたら、Bash の `run_in_background` で `sleep 600` を走らせ、終わりの通知を合図に様子を見る。作業員が動いている間は、これをくり返す。
-- 様子を見るときは、SendMessage で作業員に、いま何をしているか、どの関所の何回目か、残りの見込みを聞く。作業員の worktree は読まず、作業を代わりにしない。
-- 同じ関所で同じ指摘が言い換えて出続けている、範囲の外まで直し始めている、外の待ち（利用上限など）で止まっている、を見つけたら、理由をつけて、範囲を絞る、相談に回す、のどちらかを指示する。是正したことは、終わりの報告に載せる。
+- 様子を見るときは、SendMessage で作業員に、いま何をしているか、どの段の何回目か、残りの見込みを聞く。作業員の worktree は読まず、作業を代わりにしない。
+- 同じ段で同じ指摘が言い換えて出続けている、範囲の外まで直し始めている、外の待ち（利用上限など）で止まっている、を見つけたら、理由をつけて、範囲を絞る、相談に回す、のどちらかを指示する。是正したことは、終わりの報告に載せる。
 
 ### 止まる
 
@@ -84,7 +84,7 @@ disable-model-invocation: true
 
 ## してはいけないこと
 
-- コードを書く、作業員の worktree を読む、作業員の代わりに関所を走らせる。
+- コードを書く、作業員の worktree を読む、作業員の代わりに検査の段を走らせる。
 - 指摘を残した PR を出させる、指摘を別の PR に回す。
 - 人の確認を取る前に、置き場に SBI を作る、キューに入れる。
 - PR をマージする、レビューの指摘に答える、PR にコメントする（どれも人が行う）。

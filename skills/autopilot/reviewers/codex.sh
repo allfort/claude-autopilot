@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 指摘の関所の同梱のレビュー役（@codex）。gate.sh が呼ぶ。
+# レビューの段（autopilot/review）の同梱のレビュー役（reviewer: codex）。step.sh が呼ぶ。
 # 入力（環境変数）: AUTOPILOT_PROMPT（頼み方のファイル）、AUTOPILOT_SNAPSHOT（HEAD を切り出した読むだけの checkout）
 # 出力: 標準出力に {"findings":[{"level","issue"}]}。失敗したら 0 以外で終わる。
 set -euo pipefail

@@ -66,10 +66,10 @@ slug() {
   printf '%s' "$1" | tr '/' '_' | tr -c 'A-Za-z0-9._-' '-'
 }
 
-# 関所 <名前> が、<SHA> で、いまの定義（<指紋>）のまま通った記録があるか
-gate_passed() {
+# 検査の段 <id> が、<SHA> で、いまの定義（<指紋>）のまま通った記録があるか
+step_passed() {
   local sha=$1 name=$2 hash=$3 record
-  record="$(state_dir)/gates/$sha/$name.json"
+  record="$(state_dir)/steps/$sha/$name.json"
   [ -f "$record" ] && jq -e --arg sha "$sha" --arg hash "$hash" '.sha == $sha and .verdict == "pass" and .hash == $hash' "$record" >/dev/null
 }
 

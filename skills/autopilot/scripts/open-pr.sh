@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# 作業員のブランチを PR にする関所。設定の gates が全部、いまの HEAD で、いまの定義のまま通っているときだけ push し、PR を作るか更新する。
-# 作業員は push と gh を直接使わず、これを通す。PR の説明の末尾に、確かめた SHA と通した関所を足す。
+# worker.yml の uses: autopilot/open-pr の段。作業員のブランチを PR にする。worker.yml の検査の段が全部、いまの HEAD で、
+# いまの定義のまま通っているときだけ push し、PR を作るか更新する。
+# 作業員は push と gh を直接使わず、これを通す。PR の説明の末尾に、確かめた SHA と通した段を足す。
 # 止める場合（どれも 2 で終わり、push しない）:
 #   base にいる、ブランチにいない、コミットしていない変更がある、origin/<base> からの差分がない
-#   HEAD で通っていない関所がある（gate.sh で通してから走らせ直す）
+#   HEAD で通っていない検査の段がある（step.sh で通してから走らせ直す）
 #   ブランチの PR が、もう閉じているかマージされている
 #   push したあと、PR の HEAD が、読み直しても push した SHA にならない
 # 通ったら、標準出力に `pr=<番号> url=<URL> head=<SHA>` を出す。
@@ -32,19 +33,20 @@ head=$(git rev-parse HEAD)
 
 missing=()
 passed=()
+pr_step=$(project workflow | jq -r '.steps[] | select(.kind == "autopilot/open-pr") | .id') || exit 2
 while IFS= read -r name; do
   [ -n "$name" ] || continue
-  hash=$(project gate "$name" | jq -r .hash)
-  if gate_passed "$head" "$name" "$hash"; then passed+=("$name"); else missing+=("$name"); fi
-done < <(project gate-names)
+  hash=$(project step "$name" | jq -r .hash)
+  if step_passed "$head" "$name" "$hash"; then passed+=("$name"); else missing+=("$name"); fi
+done < <(project checks-before "$pr_step")
 [ ${#missing[@]} = 0 ] ||
-  die "HEAD $head で通っていない関所がある: ${missing[*]}。gate.sh で、はじめの関所から並んだ順に通してから走らせ直す"
+  die "HEAD $head で通っていない検査の段がある: ${missing[*]}。step.sh で、並んだ順に通してから走らせ直す"
 
 full=$(mktemp)
 trap 'rm -f "$full"' EXIT
 {
   cat "$body"
-  printf '\n---\nautopilot が確かめた SHA: `%s`（関所: %s）\n' "$head" "$(IFS=,; echo "${passed[*]}" | sed 's/,/、/g')"
+  printf '\n---\nautopilot が確かめた SHA: `%s`（段: %s）\n' "$head" "$(IFS=,; echo "${passed[*]}" | sed 's/,/、/g')"
 } >"$full"
 
 existing=$(run_with_timeout 60 "$gh" pr view "$branch" --json number,state,url 2>/dev/null || true)

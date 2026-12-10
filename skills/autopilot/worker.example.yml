@@ -1,0 +1,44 @@
+# 作業員の手順の雛形。初めての準備で、プロジェクトのやり方に合わせて projects/<キー>/worker.yml に書き直す。
+# 段は上から順に行う。書き方は README の「作業員の手順（worker.yml）」。
+name: 作業員
+
+steps:
+  - id: read
+    name: 読む
+    prompt: |
+      instructions.md と conventions.md（知識のディレクトリ）を読み、instructions.md が挙げる規約の文書を読む。
+      conventions.md は、このプロジェクトのレビューでよく付いた指摘なので、1つずつ守る。
+      instructions.md に従って依存を入れる。
+
+  - id: test-first
+    name: テストを先に書く
+    prompt: |
+      受け入れ条件から、テストの名前の一覧（何を、どの状態で、どうなるか）を作り、$T/tests.md に書く。
+      先にテストを書き、走らせて、落ちることを見る（落ちないテストは、確かめになっていない）。
+
+  - id: build
+    name: 作る
+    prompt: テストが通るように作り、コミットする。
+
+  - id: conventions
+    name: 規約に照らす
+    prompt: |
+      差分（git diff origin/<base>...HEAD）を、規約の文書と conventions.md に1つずつ照らす。
+      名前、置き場、書き方、テストの形、コメント、PR の大きさを見て、見つけたものを直してコミットする。
+
+  - id: lint
+    run: npm run lint
+    on-fix: conventions
+
+  - id: review
+    uses: autopilot/review
+    with:
+      reviewer: codex
+    on-fix: conventions
+
+  - id: test
+    run: npm test
+    on-fix: build
+
+  - id: pr
+    uses: autopilot/open-pr

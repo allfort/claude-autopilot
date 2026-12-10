@@ -1,11 +1,13 @@
-// project.mjs の決まり（キーの割り出し、設定の重ね合わせと確かめ）を確かめる
+// project.mjs の決まり（キーの割り出し、設定の重ね合わせ、worker.yml の確かめと整え）を確かめる
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
-import { gateHash, gateOf, keyFromUrl, merge, problems, SKILL_ROOT } from '../project.mjs';
+import { configProblems, keyFromUrl, merge, normalize, SKILL_ROOT, stepHash, workflowProblems } from '../project.mjs';
 
 const defaults = JSON.parse(fs.readFileSync(path.join(SKILL_ROOT, 'defaults.json'), 'utf8'));
+const pr = { id: 'pr', uses: 'autopilot/open-pr' };
+const wf = (...steps) => ({ name: 't', steps: [...steps, pr] });
 
 test('キー: origin の URL の形によらず owner-repo にする', () => {
   assert.equal(keyFromUrl('git@github.com:allfort/foo.git'), 'allfort-foo');
@@ -18,46 +20,78 @@ test('キー: origin の URL の形によらず owner-repo にする', () => {
   assert.equal(keyFromUrl('/tmp/origin.git'), null);
 });
 
-test('既定の設定は、そのままで正しい', () => {
-  assert.deepEqual(problems(defaults), []);
-});
-
-test('重ね合わせ: 項目ごとに上書きし、gates は丸ごと置き換える', () => {
-  const c = merge(defaults, { limit: 2, gates: [{ name: 'test', kind: 'pass', run: 'npm test' }] });
+test('設定: 既定はそのままで正しく、項目ごとに上書きする', () => {
+  assert.deepEqual(configProblems(defaults), []);
+  const c = merge(defaults, { limit: 2 });
   assert.equal(c.limit, 2);
   assert.equal(c.max_rounds, defaults.max_rounds);
-  assert.deepEqual(c.gates.map((g) => g.name), ['test']);
-  assert.deepEqual(problems(c), []);
 });
 
-test('確かめ: 形の違う設定を、理由をつけて断る', () => {
-  const bad = (over) => problems(merge(defaults, over));
+test('設定: 形の違う設定を、理由をつけて断る', () => {
+  const bad = (over) => configProblems(merge(defaults, over));
   assert.ok(bad({ limit: 0 }).some((x) => x.includes('limit')));
-  assert.ok(bad({ gates: [] }).some((x) => x.includes('gates')));
-  assert.ok(bad({ extra: 1 }).some((x) => x.includes('extra')));
-  assert.ok(bad({ gates: [{ name: 'A b', kind: 'pass', run: 'x' }] }).some((x) => x.includes('name')));
-  assert.ok(bad({ gates: [{ name: 'a', kind: 'lint', run: 'x' }] }).some((x) => x.includes('kind')));
-  assert.ok(bad({ gates: [{ name: 'a', kind: 'pass', run: '' }] }).some((x) => x.includes('run')));
-  assert.ok(bad({ gates: [{ name: 'a', kind: 'pass', run: 'x' }, { name: 'a', kind: 'pass', run: 'y' }] }).some((x) => x.includes('重なる')));
-  assert.ok(bad({ gates: [{ name: 'a', kind: 'pass', run: 'x', rules: ['r.md'] }] }).some((x) => x.includes('findings')));
-  assert.ok(bad({ gates: [{ name: 'a', kind: 'findings', run: 'x', paths: ['../x'] }] }).some((x) => x.includes('paths')));
-  assert.ok(bad({ gates: [{ name: 'a', kind: 'findings', run: 'x', prompt: '/etc/x' }] }).some((x) => x.includes('prompt')));
-  assert.ok(bad({ gates: [{ name: 'a', kind: 'pass', run: 'x', timeout: 0 }] }).some((x) => x.includes('timeout')));
-  assert.ok(bad({ gates: [{ name: 'a', kind: 'pass', run: 'x', when: 1 }] }).some((x) => x.includes('when')));
+  assert.ok(bad({ gates: [] }).some((x) => x.includes('worker.yml')));
   assert.ok(bad({ deny: ['x'] }).some((x) => x.includes('deny')));
   assert.ok(bad({ deny: [{ pattern: '(' }] }).some((x) => x.includes('正規表現')));
   assert.ok(bad({ allow: [''] }).some((x) => x.includes('allow')));
   assert.ok(bad({ base: '' }).some((x) => x.includes('base')));
 });
 
-test('関所の定義: 既定で埋め、定義が変われば指紋も変わる', () => {
-  const c = merge(defaults, { gates: [{ name: 'a', kind: 'pass', run: 'x' }, { name: 'b', kind: 'pass', run: 'y', max_rounds: 5 }] });
-  const a = gateOf(c, 'a');
-  assert.equal(a.max_rounds, defaults.max_rounds);
-  assert.equal(a.timeout, defaults.timeout);
-  assert.equal(gateOf(c, 'b').max_rounds, 5);
-  assert.equal(gateOf(c, 'z'), null);
-  assert.equal(gateHash(a), gateHash({ ...a }));
-  assert.equal(gateHash(a), gateHash(Object.fromEntries(Object.entries(a).reverse())));
-  assert.notEqual(gateHash(a), gateHash({ ...a, run: 'x2' }));
+test('worker.yml: 指示、コマンド、レビュー、PR の段を自由に並べられる', () => {
+  const w = wf(
+    { id: 'read', name: '読む', prompt: '読む' },
+    { id: 'proto', prompt: '試作を先に直す', if: '画面を変えるとき' },
+    { id: 'lint', run: 'npm run lint', paths: ['src/**'] },
+    { id: 'review', uses: 'autopilot/review', with: { reviewer: 'claude', rules: ['docs/r.md'], focus: '設計' }, 'on-fix': 'read', 'max-rounds': 5 },
+    { id: 'test', run: 'npm test', 'timeout-minutes': 10 },
+  );
+  assert.deepEqual(workflowProblems(w), []);
+});
+
+test('worker.yml: 形の違う段を、理由をつけて断る', () => {
+  const bad = (...steps) => workflowProblems(wf(...steps));
+  const has = (errs, s) => errs.some((x) => x.includes(s));
+  assert.ok(has(workflowProblems({ name: 'x', steps: [] }), 'steps'));
+  assert.ok(has(workflowProblems({ steps: [{ id: 'a', run: 'x' }] }), 'open-pr'));
+  assert.ok(has(workflowProblems({ steps: [pr, { id: 'a', run: 'x' }] }), 'いちばん最後'));
+  assert.ok(has(workflowProblems({ steps: [pr, pr] }), 'ちょうど1つ'));
+  assert.ok(has(workflowProblems({ steps: [pr], on: 'push' }), 'on'));
+  assert.ok(has(bad({ id: 'A b', run: 'x' }), 'id'));
+  assert.ok(has(bad({ id: 'a', run: 'x' }, { id: 'a', run: 'y' }), '重なる'));
+  assert.ok(has(bad({ id: 'a', run: 'x', prompt: 'y' }), 'どれか1つ'));
+  assert.ok(has(bad({ id: 'a', uses: 'actions/checkout' }), 'どれか1つ'));
+  assert.ok(has(bad({ id: 'a', run: '' }), 'run'));
+  assert.ok(has(bad({ id: 'a', prompt: 'x', paths: ['a'] }), 'paths'));
+  assert.ok(has(bad({ id: 'a', run: 'x', if: 'y' }), 'if'));
+  assert.ok(has(bad({ id: 'a', run: 'x', paths: ['../x'] }), 'paths'));
+  assert.ok(has(bad({ id: 'a', run: 'x', 'timeout-minutes': 0 }), 'timeout-minutes'));
+  assert.ok(has(bad({ id: 'a', run: 'x', 'on-fix': 'b' }, { id: 'b', run: 'y' }), 'on-fix'));
+  assert.ok(has(bad({ id: 'a', uses: 'autopilot/review', with: { reviewer: 'gpt' } }), 'reviewer'));
+  assert.ok(has(bad({ id: 'a', uses: 'autopilot/review', with: { reviewer: 'codex', run: 'x' } }), '片方'));
+  assert.ok(has(bad({ id: 'a', uses: 'autopilot/review', with: { prompt: 'x' } }), 'with'));
+  assert.ok(has(bad({ id: 'a', uses: 'autopilot/review', with: { 'focus-file': '/etc/x' } }), 'focus-file'));
+});
+
+test('整え: 省いた値を設定で埋め、戻り先の既定は最初の検査の段', () => {
+  const steps = normalize(
+    wf({ id: 'read', prompt: '読む' }, { id: 'lint', run: 'x' }, { id: 'review', uses: 'autopilot/review', 'max-rounds': 5 }, { id: 'test', run: 'y', 'on-fix': 'read', 'timeout-minutes': 2 }),
+    defaults,
+  );
+  const by = Object.fromEntries(steps.map((s) => [s.id, s]));
+  assert.equal(by.read.kind, 'prompt');
+  assert.equal(by.lint.on_fix, 'lint');
+  assert.equal(by.lint.max_rounds, defaults.max_rounds);
+  assert.equal(by.review.on_fix, 'lint');
+  assert.equal(by.review.reviewer, 'codex');
+  assert.equal(by.review.max_rounds, 5);
+  assert.equal(by.test.on_fix, 'read');
+  assert.equal(by.test.timeout, 120);
+  assert.equal(by.pr.kind, 'autopilot/open-pr');
+});
+
+test('指紋: 中身が変われば変わり、名前と戻り先では変わらない', () => {
+  const [a] = normalize(wf({ id: 'a', run: 'x' }), defaults);
+  assert.equal(stepHash(a), stepHash({ ...a, name: '別の名前', on_fix: 'z' }));
+  assert.notEqual(stepHash(a), stepHash({ ...a, run: 'x2' }));
+  assert.notEqual(stepHash(a), stepHash({ ...a, paths: ['src/**'] }));
 });
