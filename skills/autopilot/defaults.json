@@ -1,0 +1,11 @@
+{
+  "base": null,
+  "limit": 4,
+  "max_rounds": 3,
+  "timeout": 1800,
+  "gates": [
+    { "name": "review", "kind": "findings", "run": "@codex" }
+  ],
+  "deny": [],
+  "allow": []
+}
